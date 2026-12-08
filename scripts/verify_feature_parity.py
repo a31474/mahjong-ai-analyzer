@@ -68,8 +68,8 @@ def convert_requests(record_path, rounds):
     sys.path.insert(0, BACKEND)
     import json as _json
     import converter
-    game_round = _json.load(open(record_path, encoding='utf-8'))['record']['game_round']
-    g = converter.parse_record({'game_round': game_round}, 'parity', [], 'guobiao')
+    record = _json.load(open(record_path, encoding='utf-8'))
+    g = converter.parse_record(record, 'parity', [], 'guobiao')
     out = []
     for rnd in g.rounds[:rounds]:
         calls = []

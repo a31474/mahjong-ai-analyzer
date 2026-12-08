@@ -28,12 +28,12 @@ try {
 }
 
 const src = JSON.parse(readFileSync(recordPath, 'utf8'))
-const rec = src.record || src
-const input = {
-  game_title: { rule: src.rule || 'guobiao', ...(rec.game_title || {}) },
-  game_round: rec.game_round,
-}
-const out = salasasaToBotzone(input)
+// 直接交给上游转换器：它内部的 salasasaInput → replayTableView 会按
+// selected_table_id 解包 0.5.x 的 match record v2 容器（tables.main.payload），
+// 并把该桌 players 的用户名合回 game_title；旧平铺/平台外壳同样兼容。
+// 平台接口原始响应是 {success, data}，先取 data。
+const detail = src?.data && typeof src.data === 'object' ? src.data : src
+const out = salasasaToBotzone(detail)
 const game = out.games[roundIndex - 1]
 if (!game) {
   console.error(`没有第 ${roundIndex} 局（共 ${out.games.length} 局）`)

@@ -1,6 +1,7 @@
 import json
 from fastapi.testclient import TestClient
 import main
+from tests.record_fixtures import load_flat, wrap_v2, platform_data
 
 def _load():
     with open('tests/fixtures/guobiao_example.json') as f:
@@ -37,6 +38,52 @@ def test_prepare_then_step(monkeypatch):
     assert r2.status_code == 200
     assert r2.json()['actual_tile'] == 'B1'
     assert r2.json()['ai_top'][0]['tile'] == 'B1'
+
+def test_prepare_v2_container_upload(monkeypatch):
+    """上传 0.5.x 的 match record v2 容器（tables.main.payload）也能分析。"""
+    _patch(monkeypatch)
+    client = TestClient(main.app)
+    flat = load_flat()
+    container = wrap_v2(flat)
+    r = client.post('/api/analyze/prepare', json={'record': container})
+    assert r.status_code == 200
+    body = r.json()
+    # 响应里的 record 已解包成前端用的平铺结构，并带上容器/平台元信息
+    assert set(body['record']['game_round']) == {'round_index_1', 'round_index_2'}
+    assert body['record']['game_title'] == flat['game_title']
+    assert body['record']['game_id'] == 'test-match'
+    assert body['record']['rule'] == 'guobiao'
+    assert len(body['record']['players']) == 4
+    # 与旧平铺上传得到相同的回合/节点
+    flat_r = client.post('/api/analyze/prepare', json={'record': flat})
+    assert flat_r.status_code == 200
+    flat_meta = flat_r.json()['meta']
+    assert [(r['round_index'], len(r['viewers']['0']['nodes'])) for r in body['meta']['rounds']] \
+        == [(r['round_index'], len(r['viewers']['0']['nodes'])) for r in flat_meta['rounds']]
+
+def test_prepare_platform_payload_upload(monkeypatch):
+    """上传平台接口的完整 data（{game_id, players, record: 容器}）也兼容。"""
+    _patch(monkeypatch)
+    client = TestClient(main.app)
+    data = platform_data(wrap_v2(load_flat()))
+    r = client.post('/api/analyze/prepare', json={'record': data})
+    assert r.status_code == 200
+    body = r.json()
+    assert body['meta']['game_id'] == 'v2game01'
+    assert body['record']['sub_rule'] == 'guobiao/standard'
+    assert body['record']['room_type'] == 'match'
+    assert [p['original'] for p in body['record']['players']] == [0, 1, 2, 3]
+
+def test_prepare_rejects_empty_rounds(monkeypatch):
+    """没有小局的牌谱（容器未选中桌/非 open_mahjong 格式）明确返回 400。"""
+    _patch(monkeypatch)
+    client = TestClient(main.app)
+    r = client.post('/api/analyze/prepare', json={'record': {'game_title': {}, 'game_round': {}}})
+    assert r.status_code == 400
+    assert 'game_round' in r.json()['detail']
+    r2 = client.post('/api/analyze/prepare', json={'record': {'tables': {
+        'main': {'table_id': 'main', 'payload': None, 'record_state': 'missing'}}}})
+    assert r2.status_code == 400
 
 def test_unknown_aid_404(monkeypatch):
     _patch(monkeypatch)
@@ -80,7 +127,7 @@ def test_record_disk_cache_skips_fetch(monkeypatch, tmp_path):
     def fake_fetch(game_id, platform):
         calls.append(game_id)
         return {'game_id': game_id, 'rule': 'guobiao', 'players': [],
-                'record': {'game_title': {}, 'game_round': {}}}
+                'record': _load()}     # 需有可分析的小局，否则 prepare 返回 400
 
     monkeypatch.setattr(main, 'fetch_record', fake_fetch)
     client = TestClient(main.app)

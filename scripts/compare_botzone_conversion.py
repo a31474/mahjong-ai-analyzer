@@ -26,6 +26,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND = os.path.join(ROOT, 'backend')
 sys.path.insert(0, BACKEND)
 
+from record_format import select_payload   # noqa: E402  （BACKEND 加入 sys.path 后才能导入）
+
 DEFAULT_RECORD = os.path.join(ROOT, 'web/public/records/sample.json')
 
 
@@ -41,9 +43,12 @@ def parse_args():
 
 
 def loads_record(path):
+    """读牌谱文件并解包正文（兼容平台响应外壳 / v2 容器 / 旧平铺）。"""
     src = json.load(open(path, encoding='utf-8'))
-    rec = src.get('record') or src
-    return src, rec
+    if isinstance(src.get('data'), dict):     # 平台 /api/platform/record 的原始响应 {success, data}
+        src = src['data']
+    payload, _table_id = select_payload(src)
+    return src, payload
 
 
 def round_keys(game_round):
@@ -79,7 +84,7 @@ def analyzer_requests(record_path, round_index):
     """用本仓库 converter 跑指定小局（viewer=0），返回喂给 FeatureAgent 的 request 序列。"""
     import converter
     src, rec = loads_record(record_path)
-    g = converter.parse_record({'game_round': rec['game_round']}, src.get('game_id', ''),
+    g = converter.parse_record(rec, src.get('game_id', ''),
                                src.get('players') or [], src.get('rule', 'guobiao'))
     round_rec = g.rounds[round_index - 1]
     calls = []
@@ -165,13 +170,17 @@ def encoding_and_topk(record_path, round_index):
             mismatched.append((tid, converter.to_csm(tid), to_csm_fixed(tid)))
 
     src, rec = loads_record(record_path)
-    g = converter.parse_record({'game_round': rec['game_round']}, src.get('game_id', ''),
+    g = converter.parse_record(rec, src.get('game_id', ''),
                                src.get('players') or [], src.get('rule', 'guobiao'))
     round_rec = g.rounds[round_index - 1]
     model = load_model(os.path.join(BACKEND, 'weights'))
     ra = converter.replay_round(round_rec, 0)
     rows = []
     for node in ra.nodes:
+        # 只比打分牌决策点；claim 节点（吃/碰/杠/和/过）没有「打出的牌」，
+        # 其观测里 Play 段也不一定合法，混进来会算出空 top / None
+        if getattr(node, 'kind', 'discard') != 'discard' or node.actual_tile is None:
+            continue
         obs = node.obs
         probs = np.asarray(model.logits(obs['observation'], obs['action_mask'])).flatten()
         legal = [(i, float(probs[i])) for i in range(2, 36) if obs['action_mask'][i] > 0]

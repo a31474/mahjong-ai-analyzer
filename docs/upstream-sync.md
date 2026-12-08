@@ -73,7 +73,28 @@ PYTHONPATH=backend .venv/bin/python scripts/verify_feature_parity.py
 > **未引入蓝十（`guobiao/lanshi`）子规则**：本项目当前牌谱为 `guobiao/standard`。若以后需要，
 > 同步 `game2d/calc/guobiao/lanshiV4.ts`（625 行，纯算法、无站点依赖）并在 `waitTips.ts` 接入即可。
 
-## 5. 验证
+## 5. 牌谱正文 v2 容器（0.5.x，数据层，非 UI 同步）
+
+上游 0.5.x 把牌谱正文改成了 **match record v2 容器**（`open_mahjong_server/server/records/format.py`，
+`game_record_format.md` §2）：一局/一桌的 `game_title` + `game_round` 不再在正文顶层，而是放在
+`tables[table_id].payload` 里；平台 `/api/platform/record/<id>` 返回
+`data.record.tables[data.selected_table_id].payload`，普通对局桌号为 `main`，复式 2v2 为 `open` / `closed`。
+
+这一步与 2D 界面无关，但**不改就会直接读不到牌谱**（`record.game_round` 为空 → 0 局可回放）。
+本项目的处理（旧格式同时兼容）：
+
+| 位置 | 说明 |
+|---|---|
+| `backend/record_format.py`（新增） | `select_payload(record)` 统一解包：旧平铺 / 平台 `{record: ...}` 外壳 / v2 容器；选桌 `selected_table_id` → `main` → `open` → `closed`；`table_players` / `normalize_players` 取选中桌玩家 |
+| `backend/converter.py` | `parse_record` 先 `select_payload` 再解析；`rule` 缺省时从 `game_title.rule` 取 |
+| `backend/salasa.py` | `fetch_record` 透传 `selected_table_id` / `sub_rule` / `room_type` / `match_type`，players 取选中桌快照（`original_player_index`） |
+| `backend/main.py` | 上传与 `game_id` 拉取统一走 entry → `_flatten_record`：响应里的 `record` 已是解包后的平铺结构（附平台元信息），前端/磁盘缓存无需区分版本；`game_round` 为空时返回 400 |
+| `web/src/game2d/replay/recordPayload.ts`（新增） | 与后端同一套选桌/解包规则的 TS 实现；`Replay.vue#toPublicGameRecord`、`fetchRecord` 兜底、`localReplayRecord.ts` 都改用它 |
+
+上游该版本的**复式/切桌/比赛编号**相关界面与接口（`selected_table_id` 切桌、`legacy_cursor_map`、
+IMP 结算等）仍不引入，本项目只做国标四人单桌复盘。UI 同步基线仍是 `1a76ab42`（0.4.78.1）。
+
+## 6. 验证
 
 同步后至少跑：
 

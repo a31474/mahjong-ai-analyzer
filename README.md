@@ -33,6 +33,7 @@
 
 - `backend/engine/`：IJCAI-2026 竞赛推理引擎（FeatureAgent 状态机 + numpy CNN），原样复制，未修改
 - `backend/converter.py`：open_mahjong 牌谱 tick 流 → FeatureAgent 观测的转换器；每个视角提取两类决策点：打牌（`DiscardNode`）与鸣牌（`ClaimNode`：吃/碰/杠/和/过）
+- `backend/record_format.py`：牌谱正文的版本兼容层——旧平铺 / 平台 `{record: ...}` 外壳 / open_mahjong 0.5.x 的 match record v2 容器（`tables.main.payload`）统一解包并选桌
 - `backend/analyzer.py`：prepare（转换全部回合/视角）+ analyze_step（单节点推理；内存 LRU + 按局聚合的磁盘缓存）
 - `backend/model_loader.py`：三学生 ensemble 加载（`ENSEMBLE=1` 时单学生）
 - `web/`：Vue 3 + PixiJS 前端（回放引擎来自 open_mahjong_unity）
@@ -152,14 +153,17 @@ sudo nginx -t && sudo systemctl reload nginx
 输入牌谱（上传 JSON 或按 game_id 从平台拉取）：
 
 ```json
-// 方式一：上传（record 为 salasasa 平台返回的完整牌谱）
+// 方式一：上传（record 为 salasasa 平台返回的完整牌谱；新旧格式均可）
 {"record": {"game_id": "...", "rule": "guobiao", "record": {...}}}
+// 也接受 0.5.x 直接粘贴的 v2 容器：{"record": {"tables": {"main": {"payload": {...}}}}}
 
 // 方式二：按 game_id 拉取
 {"game_id": "maRXmmjmqR", "platform": "https://salasasa.cn"}
 ```
 
-响应：`{analysis_id, meta, record}`，其中 `meta` 为转换结果：
+响应：`{analysis_id, meta, record}`，其中 `meta` 为转换结果；`record` 已由
+`record_format.select_payload` 解包成平铺结构（`game_title` / `game_round` + 平台元信息
+`game_id` / `rule` / `sub_rule` / `players`…），因此前端不必区分牌谱版本：
 
 ```json
 {
@@ -228,6 +232,7 @@ sudo nginx -t && sudo systemctl reload nginx
 - **吃牌中间张**：`cl/cm/cr` 的 tick[1] 是被吃的弃牌，引擎 Chi 需要顺子中间张——`cl` 弃牌是顺子右端（-1）、`cm` 中间（0）、`cr` 左端（+1）；换算后越界（如 `cr` 吃 9 → 10）判为数据异常
 - **鸣牌决策点（claim）**：别人打出牌时引擎会构造 `Pass/Hu/Chi/Peng/Gang` 的合法集并返回观测，converter 以此建 `ClaimNode`（`step` = 该弃牌的 tick，与打牌节点不冲突）；**实际选择由后续 tick 揭晓**——鸣牌 tick（`cl/cm/cr/p/g` 且 actor 为本家）→ 吃/碰/杠、`hu_*` 且和牌者为本家 → 和（`错和` 会标记 `cuohe`）、别人摸牌/打牌/鸣牌 → 过。只有「存在非过候选」时才建节点
 - **player_index 域（原"original 域"）**：牌谱权威约定（`game_record_format.md:60`）——`p*_tiles` 下标与 tick 中玩家字段（`bh`/`bd` 补花补摸者、`cl/cm/cr/p/g` 鸣牌者、`hu` 和牌者）均为**当局 player_index**（门风位）。`seats[original] = player_index` 仅用于 original ↔ player_index 映射：分析视角以 original 标识，重放时经 `seats` 取该玩家的手牌与座位。摸/打轮转按 player_index。
+- **牌谱正文版本**：open_mahjong 0.5.x 起正文是 match record v2 容器（`tables[table_id].payload` 里才是 `game_title`/`game_round`，平台接口再包一层 `{game_id, players, record: ...}`）。`backend/record_format.py` 按 `selected_table_id` → `main` → `open` → `closed` 选桌解包，旧平铺牌谱与已缓存的旧牌谱照常解析；前端同规则见 `web/src/game2d/replay/recordPayload.ts`。上游格式变更说明见 [`docs/upstream-sync.md`](docs/upstream-sync.md) §5
 - **庄家起手 14 张**：`p0_tiles` 恒为庄家 14 张（13 + 首摸 1），剔花后 14 张合法，不做「>13 即异常」误判
 - **牌面字母约定**：`W`=万（11-19）、`B`=筒（21-29）、`T`=索（31-39），与 Botzone 官方协议、PyMahjongGB 一致（`backend/tiles.py`）。2026-09 前该映射曾反写（筒→T、索→B），已修正；`reset` tick 也改为以 `tick[1]` 为准（与回放引擎一致）。磁盘缓存键内含 `tiles.py`/`converter.py` 内容指纹，改转换逻辑后旧缓存自动失效。依据与实测见 [`docs/salasasa-botzone-conversion.md`](docs/salasasa-botzone-conversion.md) §3/§5
 
@@ -308,6 +313,7 @@ PYTHONPATH=backend .venv/bin/python scripts/verify_feature_parity.py --rounds 3
 - **转换失败局/视角跳过**：个别牌谱数据异常（如起手剔花后 >14 张、鸣牌时手牌缺失）会导致该 viewer 转换失败，`prepare` 中标记 `error` 并跳过，不影响其他视角
 - **xunmuNodes seats 错位（遗留）**：前端回放引擎（来自 open_mahjong_unity）对 `xunmuNodes` 的 seats 字段存在已知错位 bug，仅影响部分回放视角的座位标注，不影响 AI 分析
 - **补杠（`jg`）不进入手牌流**：`jg`（补杠）事件不产生打牌决策点，仅更新引擎状态
+- **规则/牌桌范围**：只分析国标四人单桌（0.5.x v2 容器的 `main` 桌）。选桌逻辑已兼容 `selected_table_id` / `open` / `closed`（平台旧链接不会读空），但复式 2v2、三人国标（`guobiao/sanma`）与其他规则没有对应的分析口径，牌谱会被当成普通国标尝试重放
 
 ## 许可与出处
 

@@ -354,7 +354,7 @@
               <textarea
                 v-model="recordJsonInput"
                 rows="8"
-                placeholder='{"game_id": "...", "rule": "guobiao", "record": {"game_round": {...}}}'
+                placeholder='平台牌谱 JSON（旧版 {"game_round": {...}} 与 0.5.x 的 {"tables": {"main": {"payload": {...}}}} 均可）'
               />
             </div>
             <button type="button" class="replay-input__submit" :disabled="preparing" @click="submitInput">
@@ -517,6 +517,7 @@ import { GAME_SOUND_ASSETS, getPreloadedSoundUrl } from '@/game2d/game/resources
 import { playerProfileUrl, publicApiGet, publicRecordUrl } from '@/game2d/salasasa/api'
 import { RecordReplay, isRecordSilentTick, type PublicGameRecord, type RecordRound, type RecordTick } from '@/game2d/replay/recordReplay'
 import { isLocalReplayRecord, loadLocalReplayRecord } from '@/game2d/replay/localReplayRecord'
+import { toPublicGameRecord } from '@/game2d/replay/recordPayload'
 import {
   AiApiError,
   fetchStep,
@@ -1700,40 +1701,12 @@ async function fetchRecord(gameId: string): Promise<{ value: PublicGameRecord; l
     `${import.meta.env.BASE_URL}records/${encodeURIComponent(gameId)}.json`,
     { headers: { Accept: 'application/json' } },
   )
-  if (response.ok) return { value: await response.json() as PublicGameRecord, local: true }
-  return { value: await publicApiGet<PublicGameRecord>(publicRecordUrl(gameId)), local: false }
-}
-
-/**
- * 后端返回的 record 可能是 {game_round} 内层、平台原格式或完整 PublicGameRecord，
- * 统一规整为前端 RecordReplay 需要的 PublicGameRecord。
- */
-function toPublicGameRecord(
-  source: Record<string, unknown>,
-  fallbackGameId: string,
-  metaPlayers?: PrepareResult['meta']['players'],
-): PublicGameRecord {
-  const sourceRecord = source.record
-  const gameRound = (sourceRecord != null && typeof sourceRecord === 'object' && (sourceRecord as Record<string, unknown>).game_round != null
-    ? sourceRecord
-    : source.game_round != null ? source : {}) as Record<string, unknown>
-  const rawPlayers = Array.isArray(source.players) ? source.players as Record<string, unknown>[] : metaPlayers ?? []
-  return {
-    game_id: String(source.game_id ?? fallbackGameId),
-    created_at: String(source.created_at ?? ''),
-    rule: String(source.rule ?? 'guobiao'),
-    sub_rule: source.sub_rule != null ? String(source.sub_rule) : null,
-    room_type: source.room_type != null ? String(source.room_type) : null,
-    match_type: source.match_type != null ? String(source.match_type) : null,
-    players: rawPlayers.map((player, index) => ({
-      user_id: Number(player.user_id ?? 0),
-      username: String(player.username ?? `玩家 ${index + 1}`),
-      score: Number(player.score ?? 0),
-      rank: Number(player.rank ?? 0),
-      original_player_index: Number(player.original_player_index ?? player.original ?? index),
-    })),
-    record: { game_round: gameRound.game_round as Record<string, RecordRound> },
+  if (response.ok) {
+    return { value: toPublicGameRecord(await response.json(), gameId), local: true }
   }
+  // 平台接口 0.5.x 起返回 match record v2 容器，这里同样先规整再回放
+  const remote = await publicApiGet<Record<string, unknown>>(publicRecordUrl(gameId))
+  return { value: toPublicGameRecord(remote, gameId), local: false }
 }
 
 function buildAiNodeMaps(prepMeta: PrepareResult['meta'] | null) {

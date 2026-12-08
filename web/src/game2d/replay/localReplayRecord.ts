@@ -1,4 +1,5 @@
 import type { PublicGameRecord, RecordRound, RecordTick } from './recordReplay'
+import { selectRecordPayload } from './recordPayload'
 
 const STORAGE_KEY = 'salasasa:local-replay-record'
 export const LOCAL_REPLAY_ID = 'local-converted-record'
@@ -34,10 +35,15 @@ function finalScores(rounds: Record<string, RecordRound>): number[] {
 }
 
 function normalizeRecord(value: SalasasaRecord | PublicGameRecord): PublicGameRecord {
-  if ('record' in value && value.record?.game_round) return value as PublicGameRecord
+  // 已是完整 PublicGameRecord（含 players）时原样保存；否则解包正文
+  // （兼容 0.5.x 的 match record v2 容器 tables[table_id].payload）
+  const direct = value as PublicGameRecord
+  if (direct.record?.game_round && Array.isArray(direct.players)) return direct
 
-  const title = value.game_title || {}
-  const rounds = value.game_round || {}
+  const selection = selectRecordPayload(value)
+  if (!selection) throw new Error('转换结果中没有可播放的小局')
+  const title = selection.payload.game_title || {}
+  const rounds = selection.payload.game_round
   if (!Object.keys(rounds).length) throw new Error('转换结果中没有可播放的小局')
 
   const scores = finalScores(rounds)

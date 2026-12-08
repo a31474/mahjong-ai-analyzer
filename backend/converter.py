@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'engine'))
 from engine.feature import FeatureAgent
 from tiles import to_csm, is_flower
+from record_format import select_payload
 
 @dataclass
 class RoundRecord:
@@ -114,7 +115,17 @@ def _claim_resolution(a, tick, seat_wind, seats, current):
     return None
 
 def parse_record(record, game_id, players, rule):
-    game_round = record.get('game_round') or {}
+    """把牌谱正文转成 GameRecord。
+
+    `record` 可为旧平铺正文、平台接口返回值（`{"record": ...}` 外壳）或
+    open_mahjong 0.5.x 的 match record v2 容器（`tables[table_id].payload`），
+    由 record_format.select_payload 统一解包；见该模块文档。
+    """
+    payload, _table_id = select_payload(record)
+    game_round = payload.get('game_round') or {}
+    title = payload.get('game_title') or {}
+    if not rule:
+        rule = title.get('rule')
     rounds = []
     for key in sorted(game_round.keys(), key=lambda k: int(k.rsplit('_', 1)[-1])):
         r = game_round[key]

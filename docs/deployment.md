@@ -133,6 +133,7 @@ curl -s -X POST https://<域名>/api/analyze/prepare -H 'Content-Type: applicati
 | 服务在 SSH 退出后消失 | 没执行 `loginctl enable-linger $USER` |
 | `错误的解释器: ... .venv/bin/python` | venv 是拷贝/移动过来的，shebang 失效；重建 venv，或改用 `python -m uvicorn` 启动 |
 | prepare 报拉取失败 | 服务器访问不了 `salasasa.cn`；或 game_id 不存在；已分析过的牌谱有磁盘缓存，可离线查看 |
+| prepare 报 `牌谱没有可分析的小局` / `牌谱格式不支持` | 平台牌谱正文升级后（0.5.x 起为 match record v2 容器 `tables.main.payload`）旧版本服务读不到 `game_round`；确认代码含 `backend/record_format.py`，或上传平台完整返回值/容器由服务端解包 |
 | 429 / 503 且来自 nginx | 命中限速：`limit_req` 的 `rate`/`burst` 档位，或同一出口 IP 的多人共享额度 |
 | 牌面 404 / 显示旧牌面 | dist 没同步或没带 `--delete`；浏览器缓存未刷新 |
 | AI 面板牌名与牌面不符（例如把筒显示成索） | 前端与后端的牌面映射版本不一致：后端 `tiles.py`（B=筒、T=索）与前端 `Replay.vue` 的 `AI_SUIT_PREFIX` 必须成对更新，且 `web/dist` 要重新构建同步 |
